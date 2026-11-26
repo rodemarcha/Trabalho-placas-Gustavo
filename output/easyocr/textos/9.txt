@@ -1,0 +1,4 @@
+arquivo: 9.JPG
+metodo_deteccao: full_image
+texto_bruto: A044J16
+texto_normalizado: AO44J16

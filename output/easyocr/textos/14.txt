@@ -1,0 +1,4 @@
+arquivo: 14.JPG
+metodo_deteccao: full_image
+texto_bruto: PH8OQ
+texto_normalizado: PH8OQ

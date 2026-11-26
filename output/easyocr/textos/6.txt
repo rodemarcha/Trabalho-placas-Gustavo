@@ -1,0 +1,4 @@
+arquivo: 6.JPG
+metodo_deteccao: full_image
+texto_bruto: LYL3KZ5
+texto_normalizado: LYL3K25

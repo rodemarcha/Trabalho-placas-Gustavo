@@ -1,0 +1,4 @@
+arquivo: 17.JPG
+metodo_deteccao: full_image
+texto_bruto: NE
+texto_normalizado: NE

@@ -1,0 +1,4 @@
+arquivo: 19.JPG
+metodo_deteccao: full_image
+texto_bruto: ASALK
+texto_normalizado: ASALK

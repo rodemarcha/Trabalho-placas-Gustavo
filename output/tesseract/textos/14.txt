@@ -1,0 +1,4 @@
+arquivo: 14.JPG
+metodo_deteccao: full_image
+texto_bruto: 
+texto_normalizado: 

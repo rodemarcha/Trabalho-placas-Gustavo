@@ -1,0 +1,4 @@
+arquivo: 16.JPG
+metodo_deteccao: full_image
+texto_bruto: WK5O55
+texto_normalizado: WK5O55

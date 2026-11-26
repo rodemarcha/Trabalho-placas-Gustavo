@@ -1,0 +1,4 @@
+arquivo: 4.JPG
+metodo_deteccao: full_image
+texto_bruto: DCWSN47
+texto_normalizado: DCW5N47

@@ -1,0 +1,4 @@
+arquivo: 3.JPG
+metodo_deteccao: full_image
+texto_bruto: D0NZ2Z18J
+texto_normalizado: D0NZ2Z18J

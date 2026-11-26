@@ -1,0 +1,4 @@
+arquivo: 12.JPG
+metodo_deteccao: full_image
+texto_bruto: EIJ8
+texto_normalizado: EIJ8

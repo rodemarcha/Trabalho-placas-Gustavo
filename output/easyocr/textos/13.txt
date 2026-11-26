@@ -1,0 +1,4 @@
+arquivo: 13.JPG
+metodo_deteccao: full_image
+texto_bruto: ABPE1982
+texto_normalizado: ABPE1982

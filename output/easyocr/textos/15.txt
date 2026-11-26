@@ -1,0 +1,4 @@
+arquivo: 15.JPG
+metodo_deteccao: full_image
+texto_bruto: THYZA
+texto_normalizado: THYZA

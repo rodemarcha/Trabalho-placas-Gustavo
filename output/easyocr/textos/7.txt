@@ -1,0 +1,4 @@
+arquivo: 7.JPG
+metodo_deteccao: full_image
+texto_bruto: GXO2J25
+texto_normalizado: GXO2J25
