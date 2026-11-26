@@ -1,0 +1,213 @@
+"""
+Segmentação de placas veiculares + OCR comparativo (Tesseract vs EasyOCR).
+
+Etapas:
+  1. Detecção/segmentação da placa (YOLO, com fallback para a imagem inteira)
+  2. Extração da ROI
+  3. Pré-processamento
+  4. OCR com Tesseract e com EasyOCR
+  5. Geração de .txt por imagem para cada abordagem
+
+Uso:
+    python pipeline_placas.py --data data/images --out output
+"""
+import argparse
+import re
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytesseract
+import easyocr
+from tqdm import tqdm
+
+# ================= CONFIGURAÇÃO =================
+YOLO_WEIGHTS = "models/license_plate_detector.pt"
+YOLO_CONF = 0.25
+IMG_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+
+# Windows: caminho do executável instalado localmente
+pytesseract.pytesseract.tesseract_cmd = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+
+TESS_CONFIG = ("--oem 3 --psm 7 "
+               "-c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+EASY_LANGS = ["en"]
+EASY_GPU = False
+EASY_ALLOWLIST = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+
+# ================= 1. DETECÇÃO =================
+_yolo = None
+
+def detect_plate(img):
+    """Retorna (bbox, metodo). Cascata: YOLO -> imagem inteira."""
+    global _yolo
+    try:
+        if _yolo is None:
+            from ultralytics import YOLO
+            _yolo = YOLO(YOLO_WEIGHTS)
+        res = _yolo.predict(img, conf=YOLO_CONF, imgsz=640, verbose=False)
+        best, best_conf = None, 0.0
+        for r in res:
+            for box in r.boxes:
+                c = float(box.conf[0])
+                if c > best_conf:
+                    best_conf, best = c, box.xyxy[0].cpu().numpy()
+        if best is not None:
+            return tuple(best), "yolo"
+    except Exception:
+        pass  # sem pesos: usa fallback
+
+    # Fallback: a imagem já é um recorte da placa
+    h, w = img.shape[:2]
+    return (0, 0, w, h), "full_image"
+
+
+def crop_plate(img, bbox, pad=5):
+    """Recorta a ROI garantindo limites válidos."""
+    h, w = img.shape[:2]
+    x1, y1, x2, y2 = [int(v) for v in bbox]
+    x1, y1 = max(0, x1 - pad), max(0, y1 - pad)
+    x2, y2 = min(w, x2 + pad), min(h, y2 + pad)
+    return img[y1:y2, x1:x2].copy() if x2 > x1 and y2 > y1 else None
+
+
+# ================= 2. PRÉ-PROCESSAMENTO =================
+def preprocess(plate, for_tesseract=True):
+    """Normaliza a placa para o OCR.
+
+    Tesseract: binarização Otsu + inversão condicional.
+    EasyOCR:   cinza com CLAHE (rede neural não precisa de binarização).
+    """
+    # Normaliza altura — OCR é sensível à escala
+    scale = 120 / float(plate.shape[0])
+    plate = cv2.resize(plate, None, fx=scale, fy=scale,
+                       interpolation=cv2.INTER_CUBIC)
+
+    gray = cv2.cvtColor(plate, cv2.COLOR_BGR2GRAY)
+
+    # CLAHE: contraste local (placas com sombra)
+    gray = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
+
+    # Bilateral: remove ruído preservando bordas dos caracteres
+    gray = cv2.bilateralFilter(gray, 9, 75, 75)
+
+    # Upscale 2x: ajuda em placas pequenas
+    gray = cv2.resize(gray, None, fx=2.0, fy=2.0,
+                      interpolation=cv2.INTER_CUBIC)
+
+    if not for_tesseract:
+        return gray
+
+    # Binarização Otsu
+    _, binary = cv2.threshold(gray, 0, 255,
+                              cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+
+    # Garante texto escuro em fundo claro
+    border = np.concatenate([binary[0, :], binary[-1, :],
+                             binary[:, 0], binary[:, -1]])
+    return cv2.bitwise_not(binary) if np.mean(border) < 127 else binary
+
+
+# ================= 3. OCR =================
+_reader = None
+
+def ocr_tesseract(plate):
+    img = preprocess(plate, for_tesseract=True)
+    return pytesseract.image_to_string(img, config=TESS_CONFIG).strip()
+
+
+def ocr_easyocr(plate):
+    global _reader
+    if _reader is None:
+        _reader = easyocr.Reader(EASY_LANGS, gpu=EASY_GPU, verbose=False)
+    img = preprocess(plate, for_tesseract=False)
+    res = _reader.readtext(img, allowlist=EASY_ALLOWLIST,
+                           detail=1, paragraph=False)
+    res = sorted(res, key=lambda r: r[0][0][0])  # esquerda -> direita
+    return "".join(r[1] for r in res)
+
+
+# ================= 4. PÓS-PROCESSAMENTO =================
+DIGIT_TO_LETTER = {"0": "O", "1": "I", "5": "S", "8": "B", "2": "Z", "6": "G"}
+LETTER_TO_DIGIT = {"O": "0", "I": "1", "S": "5", "B": "8", "Z": "2", "G": "6"}
+
+def normalize(text):
+    """Ajusta ao padrão de placa brasileira (Mercosul LLLNLNN / antiga LLLNNNN)."""
+    t = re.sub(r"[^A-Z0-9]", "", text.upper())
+    if len(t) != 7:
+        return t
+    mercosul = t[4].isalpha()
+    out = []
+    for i, ch in enumerate(t):
+        is_letter = (i < 3) or (mercosul and i == 4)
+        out.append(DIGIT_TO_LETTER.get(ch, ch) if is_letter
+                   else LETTER_TO_DIGIT.get(ch, ch))
+    return "".join(out)
+
+
+# ================= 5. EXECUÇÃO =================
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--data", default="data/images")
+    ap.add_argument("--out", default="output")
+    args = ap.parse_args()
+
+    out = Path(args.out)
+    tess_dir = out / "tesseract" / "textos"
+    easy_dir = out / "easyocr" / "textos"
+    tess_dir.mkdir(parents=True, exist_ok=True)
+    easy_dir.mkdir(parents=True, exist_ok=True)
+
+    images = sorted(p for p in Path(args.data).rglob("*")
+                    if p.suffix.lower() in IMG_EXTS)
+    if not images:
+        print(f"Nenhuma imagem em {args.data}")
+        return
+
+    resumo = []
+    for path in tqdm(images, desc="Processando"):
+        img = cv2.imdecode(np.fromfile(str(path), np.uint8), cv2.IMREAD_COLOR)
+        if img is None:
+            continue
+
+        bbox, metodo = detect_plate(img)
+        plate = crop_plate(img, bbox)
+        if plate is None:
+            continue
+
+        # --- Tesseract ---
+        t_raw = ocr_tesseract(plate)
+        t_norm = normalize(t_raw)
+        (tess_dir / f"{path.stem}.txt").write_text(
+            f"arquivo: {path.name}\n"
+            f"metodo_deteccao: {metodo}\n"
+            f"texto_bruto: {t_raw}\n"
+            f"texto_normalizado: {t_norm}\n", encoding="utf-8")
+
+        # --- EasyOCR ---
+        e_raw = ocr_easyocr(plate)
+        e_norm = normalize(e_raw)
+        (easy_dir / f"{path.stem}.txt").write_text(
+            f"arquivo: {path.name}\n"
+            f"metodo_deteccao: {metodo}\n"
+            f"texto_bruto: {e_raw}\n"
+            f"texto_normalizado: {e_norm}\n", encoding="utf-8")
+
+        resumo.append((path.name, t_norm, e_norm))
+
+    # Relatório no terminal
+    print("\n" + "=" * 62)
+    print(f"{'ARQUIVO':<26}{'TESSERACT':<18}{'EASYOCR':<18}")
+    print("=" * 62)
+    for nome, t, e in resumo:
+        print(f"{nome[:25]:<26}{t:<18}{e:<18}")
+    iguais = sum(1 for _, t, e in resumo if t == e)
+    print("=" * 62)
+    print(f"Total: {len(resumo)} | Iguais: {iguais} | "
+          f"Divergentes: {len(resumo) - iguais}")
+    print(f"Saídas em: {out.resolve()}")
+
+
+if __name__ == "__main__":
+    main()
